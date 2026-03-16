@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>NEON GRAVITY DASH</title>
+  <style>
+    /* ── Reset & base ─────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap');
+
+    :root {
+      --cyan:    #00f5ff;
+      --magenta: #ff00cc;
+      --yellow:  #ffe600;
+      --bg:      #04020f;
+      --panel:   rgba(4,2,15,0.88);
+    }
+
+    body {
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100svh;
+      overflow: hidden;
+      font-family: 'Orbitron', sans-serif;
+      color: #fff;
+      touch-action: none;
+    }
+
+    /* scanline overlay */
+    body::after {
+      content: '';
+      position: fixed; inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        transparent, transparent 2px,
+        rgba(0,0,0,.18) 2px, rgba(0,0,0,.18) 4px
+      );
+      pointer-events: none;
+      z-index: 100;
+    }
+
+    canvas {
+      display: block;
+      border: 1px solid rgba(0,245,255,.25);
+      box-shadow:
+        0 0 30px rgba(0,245,255,.15),
+        0 0 80px rgba(255,0,204,.08);
+    }
+
+    /* ── HUD ─────────────────────────────────────────────── */
+    #hud {
+      position: absolute;
+      top: 0; left: 50%; transform: translateX(-50%);
+      width: min(480px, 100vw);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      padding: 10px 16px 6px;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .hud-label {
+      font-size: 9px;
+      letter-spacing: 3px;
+      color: rgba(255,255,255,.4);
+      text-transform: uppercase;
+    }
+
+    #score-val, #best-val {
+      font-size: 26px;
+      font-weight: 900;
+      line-height: 1;
+      color: var(--cyan);
+      text-shadow: 0 0 10px var(--cyan);
+    }
+
+    #best-val { color: var(--magenta); text-shadow: 0 0 10px var(--magenta); }
+
+    /* ── Overlay screens ─────────────────────────────────── */
+    .screen {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      background: rgba(4,2,15,.82);
+      z-index: 20;
+      padding: 24px;
+    }
+
+    .screen.hidden { display: none; }
+
+    .screen h1 {
+      font-size: clamp(28px, 8vw, 48px);
+      font-weight: 900;
+      letter-spacing: 4px;
+      text-transform: uppercase;
+      background: linear-gradient(90deg, var(--cyan), var(--magenta));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      text-align: center;
+    }
+
+    .screen .subtitle {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 13px;
+      color: rgba(255,255,255,.55);
+      letter-spacing: 2px;
+      text-align: center;
+    }
+
+    .screen .big-score {
+      font-size: clamp(42px, 12vw, 72px);
+      font-weight: 900;
+      color: var(--yellow);
+      text-shadow: 0 0 24px var(--yellow);
+      letter-spacing: 2px;
+    }
+
+    .btn {
+      margin-top: 8px;
+      padding: 14px 42px;
+      border: 2px solid var(--cyan);
+      background: transparent;
+      color: var(--cyan);
+      font-family: 'Orbitron', sans-serif;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background .18s, color .18s, box-shadow .18s;
+      border-radius: 2px;
+    }
+
+    .btn:hover, .btn:focus {
+      background: var(--cyan);
+      color: var(--bg);
+      box-shadow: 0 0 24px var(--cyan);
+      outline: none;
+    }
+
+    .controls-hint {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 11px;
+      color: rgba(255,255,255,.3);
+      text-align: center;
+      letter-spacing: 1px;
+    }
+
+    .controls-hint span { color: rgba(255,255,255,.6); }
+  </style>
+</head>
+<body>
+
+<!-- HUD (always visible during play) -->
+<div id="hud">
+  <div>
+    <div class="hud-label">Score</div>
+    <div id="score-val">0</div>
+  </div>
+  <div style="text-align:right">
+    <div class="hud-label">Best</div>
+    <div id="best-val">0</div>
+  </div>
+</div>
+
+<!-- Canvas -->
+<canvas id="c"></canvas>
+
+<!-- START screen -->
+<div class="screen" id="screen-start">
+  <h1>Neon Gravity<br>Dash</h1>
+  <p class="subtitle">Tap / Click / Space to flip gravity</p>
+  <button class="btn" id="btn-start">LAUNCH</button>
+  <p class="controls-hint">
+    <span>SPACE / CLICK / TAP</span> — flip gravity
+  </p>
+</div>
+
+<!-- GAME OVER screen -->
+<div class="screen hidden" id="screen-over">
+  <h1>Game Over</h1>
+  <div class="big-score" id="final-score">0</div>
+  <p class="subtitle" id="over-best-msg"></p>
+  <button class="btn" id="btn-restart">RETRY</button>
+</div>
+
+<script>
+/* ═══════════════════════════════════════════════════════════
+   NEON GRAVITY DASH — single-file HTML5 canvas game
+   Controls: Space / Click / Tap → flip gravity
+   Goal: survive as long as possible, dodge neon pillars
+   ═══════════════════════════════════════════════════════════ */
+
+"use strict";
+
+/* ── Canvas setup ──────────────────────────────────────── */
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+
+const W = 480, H = 320;           // logical resolution
+canvas.width  = W;
+canvas.height = H;
+
+// Scale canvas to fit screen while preserving aspect ratio
+function resizeCanvas() {
+  const scaleX = window.innerWidth  / W;
+  const scaleY = (window.innerHeight - 60) / H;   // 60px for HUD
+  const scale  = Math.min(scaleX, scaleY, 2);
+  canvas.style.width  = (W * scale) + 'px';
+  canvas.style.height = (H * scale) + 'px';
+}
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+/* ── Utility helpers ───────────────────────────────────── */
+const rand  = (a, b) => Math.random() * (b - a) + a;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const lerp  = (a, b, t) => a + (b - a) * t;
+
+/* ── Persistent best score ─────────────────────────────── */
+let best = parseInt(localStorage.getItem('ngd_best') || '0', 10);
+document.getElementById('best-val').textContent = best;
+
+/* ── Game state ────────────────────────────────────────── */
+let state = 'start';   // 'start' | 'play' | 'over'
+let score = 0;
+let frameCount = 0;
+let speed = 0;
+let shakeFrames = 0;
+
+/* ── Player ────────────────────────────────────────────── */
+const PLAYER = {
+  x: 90, y: H / 2,
+  vy: 0,
+  radius: 11,
+  gravDir: 1,       // +1 = down, -1 = up
+  trailPoints: [],
+};
+
+const GRAVITY     = 0.42;
+const JUMP_FORCE  = -7.8;   // applied in the current gravity direction
+const TRAIL_LEN   = 28;
+
+/* ── Pillars ───────────────────────────────────────────── */
+const pillars = [];
+const GAP_MIN = 100, GAP_MAX = 148;
+const PILLAR_W = 22;
+
+/* ── Particles ─────────────────────────────────────────── */
+const particles = [];
+
+/* ── Stars (background) ────────────────────────────────── */
+const STARS = Array.from({ length: 80 }, () => ({
+  x: rand(0, W), y: rand(0, H),
+  r: rand(0.3, 1.6),
+  speed: rand(0.1, 0.5),
+  alpha: rand(0.2, 0.9),
+}));
+
+/* ── Grid lines (floor / ceiling) ─────────────────────── */
+const GRID = {
+  h: 18,   // height of floor/ceiling zone
+};
+
+/* ═══════════════════════════════════════════════════════════
+   INPUT
+   ═══════════════════════════════════════════════════════════ */
+function flipGravity() {
+  if (state === 'play') {
+    PLAYER.gravDir *= -1;
+    PLAYER.vy = JUMP_FORCE * PLAYER.gravDir;
+    spawnBurstParticles(PLAYER.x, PLAYER.y, 8);
+  }
+}
+
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (state === 'start') startGame();
+    else if (state === 'over') resetGame();
+    else flipGravity();
+  }
+});
+
+canvas.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (state === 'play') flipGravity();
+});
+
+document.getElementById('btn-start').addEventListener('click', startGame);
+document.getElementById('btn-restart').addEventListener('click', resetGame);
+
+/* ═══════════════════════════════════════════════════════════
+   GAME LIFECYCLE
+   ═══════════════════════════════════════════════════════════ */
+function startGame() {
+  document.getElementById('screen-start').classList.add('hidden');
+  state = 'play';
+  resetGame();
+}
+
+function resetGame() {
+  document.getElementById('screen-over').classList.add('hidden');
+  score      = 0;
+  frameCount = 0;
+  speed      = 2.6;
+  shakeFrames = 0;
+
+  PLAYER.y       = H / 2;
+  PLAYER.vy      = 0;
+  PLAYER.gravDir = 1;
+  PLAYER.trailPoints.length = 0;
+
+  pillars.length   = 0;
+  particles.length = 0;
+
+  // seed some initial pillars off-screen
+  for (let i = 0; i < 5; i++) spawnPillar(W + i * 180);
+
+  state = 'play';
+}
+
+function gameOver() {
+  state = 'over';
+  shakeFrames = 20;
+  spawnBurstParticles(PLAYER.x, PLAYER.y, 24);
+
+  // Update best
+  if (score > best) {
+    best = score;
+    localStorage.setItem('ngd_best', best);
+    document.getElementById('best-val').textContent = best;
+    document.getElementById('over-best-msg').textContent = '★ NEW BEST ★';
+  } else {
+    document.getElementById('over-best-msg').textContent = `Best: ${best}`;
+  }
+
+  document.getElementById('final-score').textContent = score;
+  document.getElementById('screen-over').classList.remove('hidden');
+}
+
+/* ═══════════════════════════════════════════════════════════
+   SPAWNING
+   ═══════════════════════════════════════════════════════════ */
+function spawnPillar(atX) {
+  const gap      = rand(GAP_MIN, GAP_MAX);
+  const gapTop   = rand(GRID.h + 10, H - GRID.h - gap - 10);
+  pillars.push({ x: atX, gapTop, gap, scored: false });
+}
+
+function spawnBurstParticles(x, y, n) {
+  for (let i = 0; i < n; i++) {
+    const angle = rand(0, Math.PI * 2);
+    const spd   = rand(1.5, 5.5);
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * spd,
+      vy: Math.sin(angle) * spd,
+      life: 1,
+      decay: rand(0.025, 0.06),
+      r: rand(1.5, 4),
+      hue: rand(160, 320),
+    });
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   UPDATE
+   ═══════════════════════════════════════════════════════════ */
+function update() {
+  frameCount++;
+  score = Math.floor(frameCount / 6);
+
+  // Gradually accelerate
+  speed = 2.6 + score * 0.004;
+  speed = Math.min(speed, 7.5);
+
+  /* ── Player physics ── */
+  PLAYER.vy += GRAVITY * PLAYER.gravDir;
+  PLAYER.vy  = clamp(PLAYER.vy, -10, 10);
+  PLAYER.y  += PLAYER.vy;
+
+  // Trail
+  PLAYER.trailPoints.unshift({ x: PLAYER.x, y: PLAYER.y });
+  if (PLAYER.trailPoints.length > TRAIL_LEN) PLAYER.trailPoints.pop();
+
+  /* ── Ceiling / floor collision ── */
+  if (PLAYER.y - PLAYER.radius < GRID.h) {
+    PLAYER.y  = GRID.h + PLAYER.radius;
+    PLAYER.vy = 0;
+    gameOver(); return;
+  }
+  if (PLAYER.y + PLAYER.radius > H - GRID.h) {
+    PLAYER.y  = H - GRID.h - PLAYER.radius;
+    PLAYER.vy = 0;
+    gameOver(); return;
+  }
+
+  /* ── Pillar logic ── */
+  for (let i = pillars.length - 1; i >= 0; i--) {
+    const p = pillars[i];
+    p.x -= speed;
+
+    // Score when passing pillar center
+    if (!p.scored && p.x + PILLAR_W / 2 < PLAYER.x) {
+      p.scored = true;
+    }
+
+    // Collision (AABB circle vs rect — approximate with two rects)
+    const px = PLAYER.x, py = PLAYER.y, pr = PLAYER.radius - 1;
+    // top pillar rect: x=[p.x, p.x+PILLAR_W], y=[0, p.gapTop]
+    // bot pillar rect: x=[p.x, p.x+PILLAR_W], y=[p.gapTop+p.gap, H]
+    const inX = px + pr > p.x && px - pr < p.x + PILLAR_W;
+    if (inX) {
+      if (py - pr < p.gapTop || py + pr > p.gapTop + p.gap) {
+        gameOver(); return;
+      }
+    }
+
+    // Remove off-screen pillars and spawn new ones
+    if (p.x + PILLAR_W < -10) {
+      pillars.splice(i, 1);
+    }
+  }
+
+  // Spawn new pillar when the last one is far enough in
+  if (pillars.length === 0 ||
+      pillars[pillars.length - 1].x < W - clamp(200 - score * 0.3, 100, 200)) {
+    spawnPillar(W + 10);
+  }
+
+  /* ── Particles ── */
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x    += p.vx;
+    p.y    += p.vy;
+    p.vx   *= 0.91;
+    p.vy   *= 0.91;
+    p.life -= p.decay;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+
+  /* ── Scroll stars ── */
+  for (const s of STARS) {
+    s.x -= s.speed * speed * 0.18;
+    if (s.x < 0) { s.x = W; s.y = rand(0, H); }
+  }
+
+  /* ── Screen shake ── */
+  if (shakeFrames > 0) shakeFrames--;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   DRAW
+   ═══════════════════════════════════════════════════════════ */
+function draw() {
+  // Screen shake offset
+  let sx = 0, sy = 0;
+  if (shakeFrames > 0) {
+    sx = rand(-shakeFrames * 0.5, shakeFrames * 0.5);
+    sy = rand(-shakeFrames * 0.5, shakeFrames * 0.5);
+  }
+
+  ctx.save();
+  ctx.translate(sx, sy);
+
+  /* ── Background ── */
+  ctx.fillStyle = '#04020f';
+  ctx.fillRect(-10, -10, W + 20, H + 20);
+
+  /* ── Stars ── */
+  for (const s of STARS) {
+    ctx.globalAlpha = s.alpha;
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  /* ── Grid floor / ceiling ── */
+  drawGridZone(0, GRID.h);
+  drawGridZone(H - GRID.h, GRID.h);
+
+  /* ── Pillars ── */
+  for (const p of pillars) {
+    drawPillar(p);
+  }
+
+  /* ── Player trail ── */
+  drawTrail();
+
+  /* ── Player orb ── */
+  drawPlayer();
+
+  /* ── Particles ── */
+  drawParticles();
+
+  /* ── Score HUD canvas overlay (subtle middle) ── */
+  // speed meter bar at bottom
+  const barW = (speed / 7.5) * (W - 40);
+  ctx.globalAlpha = 0.35;
+  ctx.fillStyle = `hsl(${180 - (speed / 7.5) * 120}, 100%, 65%)`;
+  ctx.fillRect(20, H - GRID.h + 5, barW, 4);
+  ctx.globalAlpha = 1;
+
+  ctx.restore();
+}
+
+/* ── Draw helpers ──────────────────────────────────────── */
+
+function drawGridZone(y, h) {
+  // Solid dark fill
+  ctx.fillStyle = '#090515';
+  ctx.fillRect(0, y, W, h);
+
+  // Grid lines
+  ctx.strokeStyle = 'rgba(0,245,255,0.18)';
+  ctx.lineWidth = 1;
+  const lineSpacing = 22;
+  const offset = (frameCount * speed * 0.5) % lineSpacing;
+
+  ctx.beginPath();
+  for (let lx = -offset; lx < W + lineSpacing; lx += lineSpacing) {
+    ctx.moveTo(lx, y);
+    ctx.lineTo(lx - (h * 1.2), y + h);   // diagonal for perspective effect
+  }
+  ctx.stroke();
+
+  // Bright edge line
+  ctx.strokeStyle = 'rgba(0,245,255,0.55)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(0, y === 0 ? h : y);
+  ctx.lineTo(W, y === 0 ? h : y);
+  ctx.stroke();
+}
+
+function drawPillar(p) {
+  const x = p.x;
+  const topH  = p.gapTop;
+  const botY  = p.gapTop + p.gap;
+  const botH  = H - botY;
+
+  // Gradient fill
+  const makeGrad = (y0, y1) => {
+    const g = ctx.createLinearGradient(x, y0, x + PILLAR_W, y1);
+    g.addColorStop(0, 'rgba(255,0,204,0.85)');
+    g.addColorStop(1, 'rgba(100,0,80,0.9)');
+    return g;
+  };
+
+  // Top pillar
+  ctx.fillStyle = makeGrad(0, topH);
+  ctx.fillRect(x, GRID.h, PILLAR_W, topH - GRID.h);
+
+  // Bottom pillar
+  ctx.fillStyle = makeGrad(botY, H);
+  ctx.fillRect(x, botY, PILLAR_W, H - GRID.h - botY);
+
+  // Glow edge
+  ctx.strokeStyle = 'rgba(255,0,204,0.9)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x, GRID.h, PILLAR_W, topH - GRID.h);
+  ctx.strokeRect(x, botY, PILLAR_W, H - GRID.h - botY);
+
+  // Corner highlights
+  ctx.fillStyle = 'rgba(255,180,255,0.6)';
+  ctx.fillRect(x, topH - 3, PILLAR_W, 3);
+  ctx.fillRect(x, botY, PILLAR_W, 3);
+}
+
+function drawTrail() {
+  const pts = PLAYER.trailPoints;
+  if (pts.length < 2) return;
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const t = 1 - i / pts.length;
+    ctx.beginPath();
+    ctx.moveTo(pts[i].x, pts[i].y);
+    ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
+    ctx.strokeStyle = `hsla(185, 100%, 65%, ${t * 0.5})`;
+    ctx.lineWidth = t * 8;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+}
+
+function drawPlayer() {
+  const { x, y, radius } = PLAYER;
+
+  // Outer glow ring
+  const glow = ctx.createRadialGradient(x, y, radius * 0.5, x, y, radius * 2.8);
+  glow.addColorStop(0, 'rgba(0,245,255,0.35)');
+  glow.addColorStop(1, 'rgba(0,245,255,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 2.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Core orb
+  const grad = ctx.createRadialGradient(x - 3, y - 3, 1, x, y, radius);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.35, '#80ffff');
+  grad.addColorStop(1, '#00c8ff');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Gravity direction indicator (small arrow)
+  const dir = PLAYER.gravDir;
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(x, y - 4 * dir);
+  ctx.lineTo(x, y + 4 * dir);
+  ctx.moveTo(x - 3, y + 1 * dir);
+  ctx.lineTo(x, y + 4 * dir);
+  ctx.lineTo(x + 3, y + 1 * dir);
+  ctx.stroke();
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = `hsl(${p.hue}, 100%, 70%)`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   MAIN LOOP
+   ═══════════════════════════════════════════════════════════ */
+function loop() {
+  if (state === 'play') {
+    update();
+    // Update DOM score
+    document.getElementById('score-val').textContent = score;
+  }
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// Draw static background before game starts
+draw();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
